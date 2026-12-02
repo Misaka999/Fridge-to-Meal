@@ -15,7 +15,6 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import BaseModel, Field, ValidationError
-from pydantic_core import from_json
 
 from agent.tools.mock_recipes import failing_search, search_recipes as mock_search_recipes
 from agent.model_client import load_project_env
@@ -167,24 +166,15 @@ def single_match_priority_note(request, candidates):
             "The recipe uses the ingredients listed below.")
 
 
-def stream_answer(client, messages, observed, on_event):
-    """Preview only the user-facing field after checking its recipe IDs and status."""
+def stream_answer(client, messages):
+    """Buffer model text until the complete response can be grounded in evidence.
+
+    Valid status/IDs alone do not make a partial narrative safe to display.
+    Progress events remain live; checked text is emitted by run_agent.
+    """
     reply = None
-    sent = ""
     for chunk in client.stream(messages):
         reply = chunk if reply is None else reply + chunk
-        text = reply.text.lstrip()
-        if text.startswith(("```json\n", "```\n")):
-            text = text.split("\n", 1)[1]
-        try:
-            partial_answer = from_json(text, allow_partial="trailing-strings")
-            preview = MealResponse.model_validate(partial_answer)
-            validate_response(preview, observed)
-        except ValueError:
-            continue
-        if preview.message.startswith(sent) and preview.message != sent:
-            on_event("text", preview.message[len(sent):])
-            sent = preview.message
     if reply is None:
         raise ValueError("DeepSeek returned an empty stream.")
     return reply
@@ -211,10 +201,7 @@ def build_graph(model, search: Callable[..., dict], *, adapt_recipes=False, on_e
             on_event("progress", "Preparing the recipe response…")
         if on_event and observed is not None and not adapting and not allow_search and hasattr(client, "stream"):
             messages[0] = SystemMessage(content=SYSTEM_PROMPT + "\nWrite status and recipe_ids before message.")
-            if single_match_priority_note(state['request'], observed.candidates):
-                reply = stream_answer(client, messages, observed, lambda *_: None)
-            else:
-                reply = stream_answer(client, messages, observed, on_event)
+            reply = stream_answer(client, messages)
         else:
             reply = client.invoke(messages)
         if reply.invalid_tool_calls:
@@ -353,7 +340,7 @@ def run_agent(request: dict, *, model=None, search: Callable[..., dict] | None =
         "tool_trace": [],
     })
     adapted=[]
-    from agent.recipe_adaptation import can_adapt, messages as adaptation_messages, validate_proposal, render_adaptations, adaptation_failure_message
+    from agent.recipe_adaptation import can_adapt, messages as adaptation_messages, validate_options, render_adaptations, adaptation_failure_message
     observed=state['search_result'].model_dump() if state['search_result'] is not None else None
     adapting=adapt_recipes and can_adapt(observed)
     if adapting:
@@ -363,7 +350,7 @@ def run_agent(request: dict, *, model=None, search: Callable[..., dict] | None =
             if text.startswith('```') and text.endswith('```'):
                 text=text.split('\n',1)[1][:-3].strip()
             try:
-                adapted=validate_proposal(json.loads(text),request,observed)
+                adapted,rejected=validate_options(json.loads(text),request,observed)
             except (ValueError,TypeError) as exc:
                 error=str(exc)
                 state['tool_trace'].append({'tool':'validate_adaptation',
@@ -374,14 +361,14 @@ def run_agent(request: dict, *, model=None, search: Callable[..., dict] | None =
                     state['messages'].append(reply);state['model_calls']+=1
             else:
                 state['tool_trace'].append({'tool':'validate_adaptation','attempt':attempt+1,
-                                           'result':{'valid':True,'adapted_recipes':adapted}})
+                                           'result':{'valid':True,'adapted_recipes':adapted,'rejected_options':rejected}})
                 break
         if adapted:
             result=MealResponse(status='recommended',recipe_ids=[d['source_recipe_id'] for d in adapted],
                                 message=render_adaptations(request,adapted))
         else:
             result=MealResponse(status='needs_clarification',recipe_ids=[],
-                                message=adaptation_failure_message(request))
+                                message=adaptation_failure_message(request,observed))
     usage = [message.usage_metadata for message in state["messages"] if isinstance(message, AIMessage)]
     metrics = {
         "model_calls": state["model_calls"],
@@ -393,21 +380,23 @@ def run_agent(request: dict, *, model=None, search: Callable[..., dict] | None =
         "model": getattr(model, "model_name", None),
     }
     try:
-        if not adapting:result = parse_response(state)
+        if not adapting:
+            from agent.grounded_messages import render_react_answer
+            answer, _ = normalize_selection_order(parse_response(state).model_dump(), observed)
+            note = single_match_priority_note(request, observed['candidates'])
+            result = MealResponse.model_validate(render_react_answer(request, observed, answer, opening=note))
     except ValueError as exc:
         exc.metrics = metrics
         exc.trace = state["tool_trace"]
         raise
-    answer = result.model_dump()
-    if observed and not adapting:
-        answer, _ = normalize_selection_order(answer, observed)
-        note = single_match_priority_note(request, observed['candidates'])
-        if note and answer['status'] == 'recommended':
-            from agent.grounded_messages import render_answer
-            answer = render_answer(request, observed, answer, opening=note)
-            if on_event:
-                on_event('text', answer['message'])
-    output={"result": answer, "metrics": metrics, "tool_trace": state["tool_trace"]}
+    if on_event:
+        on_event('text', result.message)
+    output={"result": result.model_dump(), "metrics": metrics, "tool_trace": state["tool_trace"]}
+    if result.status=='needs_clarification' and observed:
+        from agent.grounded_messages import render_closest_options
+        _,conditional=render_closest_options(observed,include_records=True)
+        if conditional and all(option['title'] in result.message for option in conditional):
+            output['conditional_options']=conditional
     if adapted:
         output.update(adapted_recipes=adapted,display_title='Adjusted recipe suggestions')
     return output
