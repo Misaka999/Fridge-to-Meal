@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+from secrets import token_hex
 from threading import RLock
 from time import perf_counter
 
@@ -60,7 +61,11 @@ with quantities, return the complete pending list with only user-supplied facts
 filled in; preserve previously supplied amounts and unresolved entries. Add only
 new ingredients or explicitly additional batches. For an existing ingredient,
 use update when the user states its new total, and ask if that intent is unclear.
-Use delete only for an explicit removal. Never infer pantry changes from recipes,
+For an identified batch, use its zero-based index in current_request.pantry.
+Use delete only for an explicit removal. Do not treat "what if", ingredient
+substitutions in a recipe, or questions about what is in stock as edits.
+For an explicitly supplied expiry date use expires_on in YYYY-MM-DD format.
+Never guess a date. Never infer pantry changes from recipes,
 recommendations or other reference text. Never deduct stock merely because a
 recipe is recommended. Do not ask users to type JSON or code. For cancellation
 of pending additions return exactly {"cancel_inventory":true}.
@@ -102,6 +107,7 @@ class MealSessions:
         self._last_results = {}
         self._available_recipes = {}
         self._pending_inventory = {}
+        self._inventory_previews = {}
         self._adapted_recipes = {}
         self._meal_focus = {}
         self._pending_meal_choice = {}
@@ -125,11 +131,12 @@ class MealSessions:
             self._last_results.pop(session_id, None)
             self._available_recipes.pop(session_id, None)
             self._pending_inventory.pop(session_id, None)
+            self._inventory_previews.pop(session_id, None)
             self._adapted_recipes.pop(session_id, None)
             self._meal_focus.pop(session_id, None)
             self._pending_meal_choice.pop(session_id, None)
 
-    def run_turn(self, session_id, update=None, *, message=None, recipe_id=None, on_event=None):
+    def run_turn(self, session_id, update=None, *, message=None, recipe_id=None, on_event=None, confirm_inventory_edits=False):
         """Apply an explicit JSON update or a natural-language follow-up."""
         from react_agent import deepseek_model, run_agent
 
@@ -141,6 +148,7 @@ class MealSessions:
             started = perf_counter()
             state = self.get_state(session_id)
             extraction = None
+            self._inventory_previews.pop(session_id, None)
             added_foods=[];use_in_meal=None;meal_choice=None
             if recipe_id is not None:
                 return self._recipe_details(session_id,state,recipe_id,extraction,started)
@@ -192,6 +200,13 @@ class MealSessions:
                     if pending:self._pending_inventory[session_id]=pending
                     else:self._pending_inventory.pop(session_id,None)
                     if question:return self._clarify(session_id,state,question,extraction,started)
+                    if confirm_inventory_edits:
+                        if pantry == state["pantry"]:
+                            return self._clarify(session_id, state, "Those amounts are already recorded in your fridge.", extraction, started)
+                        preview = {"id": token_hex(16), "pantry": pantry}
+                        self._inventory_previews[session_id] = preview
+                        run = self._clarify(session_id, state, "Review these changes to your fridge, then apply or cancel them.", extraction, started)
+                        return {**run, "inventory_preview": deepcopy(preview), "display_title": "Proposed fridge changes"}
                     from .tools.ingredient_names import normalize_name
                     added_foods=list(dict.fromkeys(normalize_name(e['name']) for e in update['inventory_updates'] if e['op']=='add'))
                     update={'pantry':pantry}
@@ -266,6 +281,29 @@ class MealSessions:
                     search=partial(search,meal_ingredients=focus)
             run = run_agent(deepcopy(state), model=self.model, search=search,**options)
             return self._finish(session_id, state, run, extraction, started)
+
+    def confirm_inventory(self, session_id, preview_id, accept, *, save=None):
+        """Apply a pending web preview exactly once, without a model call."""
+        with self._lock:
+            started = perf_counter()
+            state = self.get_state(session_id)
+            preview = self._inventory_previews.get(session_id)
+            if preview is None or preview["id"] != preview_id:
+                raise ValueError("This fridge preview is no longer active. Ask for the change again.")
+            if not accept:
+                del self._inventory_previews[session_id]
+                run = self._clarify(session_id, state, "Cancelled the proposed fridge changes.", None, started)
+                return {**run, "display_title": "Fridge changes cancelled"}
+            pantry = preview["pantry"]
+            revision = save(pantry) if save is not None else None
+            del self._inventory_previews[session_id]
+            state["pantry"] = deepcopy(pantry)
+            self._states[session_id] = deepcopy(state)
+            self._available_recipes.pop(session_id, None)
+            self._adapted_recipes.pop(session_id, None)
+            self._pending_meal_choice.pop(session_id, None)
+            run = self._clarify(session_id, state, "Fridge updated. Select Find recipes to refresh your recommendations.", None, started)
+            return {**run, "inventory_applied": True, "pantry_revision": revision, "display_title": "Fridge updated"}
 
     def _clarify(self, session_id, state, question, extraction, started):
         run = {

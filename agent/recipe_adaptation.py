@@ -5,7 +5,7 @@ import math
 import re
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from .tools.recipe_search import UNITS, check_recipe
+from .tools.recipe_search import UNDATED_PRIORITY, UNITS, check_recipe, ingredient_display_amount, pantry_date_priorities
 from .tools.ingredient_names import normalize_name
 from .tools.recipe_parser import CATEGORIES, dietary_flags
 from .tools.dietary import detected_conflicts, preparation_conflicts
@@ -34,6 +34,8 @@ Keep the dish recognizably related to its source; omit optional absent ingredien
 and state meaningful omissions or substitutions in changes. Do not claim that
 an omitted essential ingredient is present. Prefer simple dishes that can be
 made from the actual pantry. Do not offer storage-only methods as meals.
+Prefer options that use ingredients with earlier expiry or planned use-by dates.
+Overdue planned use-by reminders raise priority and leave ingredients eligible.
 Use canonical ingredient names from the pantry and supported units (g, kg, ml,
 l, count, cup, tbsp, tsp). Keep ingredients unique. Prefer whole egg counts.
 Use the listed adapted amounts in all steps; do not copy the original batch
@@ -145,7 +147,11 @@ def validate_proposal(payload,request,observed):
                           'source_title':allowed[rid]['title'],
                           'source_url':allowed[rid].get('source_url',''),
                           'quantity_check':'Within current pantry; each option checked independently.'})
-    return validated
+    priorities = pantry_date_priorities(request)
+    return sorted(validated, key=lambda recipe: min(
+        (priorities.get(item['name'], UNDATED_PRIORITY) for item in recipe['ingredients'] if item['name'] != 'water'),
+        default=UNDATED_PRIORITY,
+    ))
 
 
 def render_adaptations(request,drafts):
@@ -153,7 +159,7 @@ def render_adaptations(request,drafts):
            'Portions are suggested adaptations, not verified original recipe yields. Pantry quantities are limits; you do not need to use everything.']
     for number,draft in enumerate(drafts,1):
         lines+=['',f"{number}. {draft['title']}",'Use:']
-        lines.extend(f"- {item['name']}: {item['quantity']:g} {item['unit']}" for item in draft['ingredients'])
+        lines.extend(f"- {item['name']}: {ingredient_display_amount(request, item)}" for item in draft['ingredients'])
         lines+=['Steps:']+[f'{i}. {step}' for i,step in enumerate(draft['steps'],1)]
         lines+=['Changes:']+['- '+note for note in draft['changes']]
         lines.append('Inspired by: '+draft['source_title'])

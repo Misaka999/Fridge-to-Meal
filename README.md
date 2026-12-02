@@ -93,7 +93,7 @@ JSON 更新按提供的字段覆盖，省略的字段继续沿用。偏好只覆
 
 每次成功写入后，ReAct 会使用新库存重新推荐。普通推荐只读取库存。输入 `/state` 可以检查剩余量。新增操作可带 `expires_on`，更新操作会保留省略的字段。如果同名食材有多批，系统会询问要编辑哪一批，并列出从 0 开始的行号；在操作中补入 `"index": 行号` 即可指定。编辑时请使用库存中登记的名称。
 
-缺少数量、单位或目标不明确时，系统会返回 `needs_clarification` 并保留原库存。补齐信息后重新发送完整操作。自然语言要求修改库存时，系统会引导用户提交显式 JSON。仍可用 `{"pantry": []}` 清空库存，或提交完整的新库存数组整体替换。参考日期可用 `as_of_date` 单独更新。
+缺少数量、单位或目标不明确时，系统会返回 `needs_clarification` 并保留原库存。补齐信息后重新发送完整操作。仍可用 `{"pantry": []}` 清空库存，或提交完整的新库存数组整体替换。参考日期可用 `as_of_date` 单独更新。
 
 网页可创建一个 `MealSessions` 实例，用独立的会话 ID 调用：
 
@@ -116,7 +116,21 @@ state = sessions.get_state("user-a")
 
 选择 **Load example** 会填入 Glazed Carrots 样例的库存和参考日期。点击 **Find recipes** 才会提交给 ReAct。可直接在表格中增加、修改或删除食材，再次提交即更新本轮库存。推荐完成后，在 **Ask a follow-up** 输入“改成两人份”，可观察人数和结果变化。点击 **Run details** 可查看菜谱 ID、模型调用次数和耗时。
 
-在 **My fridge** 中编辑食材并点击 **Save fridge**，即可在当前浏览器保存库存，无需调用模型。以后用同一浏览器打开同一地址会恢复已保存的食材，并按当天日期标记过期项。可以调整 Planning date，再点击 **Find recipes** 按指定日期推荐。清空食材后再次保存即可保存空库存。聊天记录仅在当前页面展示。
+在 **My fridge** 中编辑食材后，点击 **Save fridge** 保存，无需调用模型。访客的库存保存在当前浏览器。点击 **Create account** 注册或 **Log in** 登录后，库存会保存到账号，换浏览器登录同一个账号即可恢复。已保存的访客库存可通过 **Load browser fridge** 加载到表单，再点击 **Save fridge** 导入账号。清空食材后再次保存即可保存空库存。每次恢复已保存的库存时，计划日期默认设为当天。聊天记录仅在当前页面展示。
+
+本地账号、登录会话和库存默认保存在 `data/fridge_accounts.sqlite3`。可以通过环境变量 `FRIDGE_ACCOUNT_DB` 指定另一个 SQLite 文件。
+
+推荐下方的 **I cooked this** 会按食谱用量预填建议，优先从较早到期的批次分配。确认前可用每批原来的单位修改实际用量，预览剩余量。点击 **Save ingredient usage** 后，登录用户的更新保存到账号，访客的更新保存在当前浏览器。用完的批次会从冰箱中移除。
+
+运行一次 **Find recipes** 后，可以在 **Ask a follow-up** 输入库存更新，例如 `Add 300 g of tofu to my fridge` 或 `Remove the tofu from my fridge`。数量、单位或批次不明确时，系统会先追问。确认 **Apply fridge changes** 后才保存到账号或访客浏览器。
+
+同一账号可在多台设备编辑冰箱。每次保存、扣减用量或确认聊天改动时，服务器都会检查库存版本。如果另一台设备先保存，当前编辑会留在表单上。点击 **Load latest fridge** 可载入最新库存，然后重新应用需要的修改。
+
+### Render 上的账号库存
+
+将 Render 的网页服务连接到 PostgreSQL，例如为本项目新建一个 Neon 免费数据库。复制该数据库的连接字符串，在现有 Render Web Service 的 **Environment** 中添加 `DATABASE_URL`，然后选择 **Save, rebuild, and deploy**。应用在启动时创建账号、会话和库存表，Render 上会自动启用 HTTPS 登录 Cookie。如果暂时没有配置数据库，Render 上的网页可继续供访客使用。
+
+部署后，在一个窗口注册并保存食材，再用无痕窗口登录同一账号检验库存。重启 Render 服务后再检查一次。SQLite 中已有的本地账号和服务端库存需单独迁移。已有浏览器库存可以用 **Load browser fridge** 从当前网址下的浏览器存储导入。
 
 ## Yangyang: tools and Plan-and-Replan
 

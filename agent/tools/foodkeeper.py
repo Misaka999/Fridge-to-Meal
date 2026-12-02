@@ -55,8 +55,17 @@ def _add(start,quantity,unit):
     return date(year,month,min(start.day,monthrange(year,month)[1]))
 
 
+def _product_names(product):
+    name = norm(product["name"])
+    variety = norm(product.get("name_subtitle") or "")
+    if name == "oils" and variety == "olive or vegetable":
+        return {name, "olive oil", "vegetable oil"}
+    return {name, f"{variety} {name}", f"{name} {variety}"} if variety else {name}
+
+
 def lookup_storage(food,condition=None,stage=None,reference_date=None,as_of_date=None,
-                   product_id=None,stored_as_directed=False,directory=DIRECTORY):
+                   product_id=None,stored_as_directed=False,directory=DIRECTORY,*,
+                   allow_general_guidance=False,all_conditions=False):
     """Exact product names first; keywords may suggest candidates, never select one."""
     def reply(status,**fields):return {'status':status,'notice':NOTICE,**fields}
     try:products,provenance=load_products(directory)
@@ -66,42 +75,83 @@ def lookup_storage(food,condition=None,stage=None,reference_date=None,as_of_date
     query=norm(food)
     if query=='egg':query='eggs'
     if query=='carrot':query='carrots'
+    named_matches = [p for p in products if query in _product_names(p)]
     if product_id is not None:
         matches=[p for p in products if p['id']==str(product_id)]
     else:
-        query=norm(food)
-        if query=='egg':query='eggs'
-        if query=='carrot':query='carrots'
-        matches=[p for p in products if norm(p['name'])==query]
+        matches = named_matches
         if not matches:
             suggestions=[p for p in products if query in {norm(x) for x in (p.get('keywords') or '').split(',')}]
-            return reply('needs_clarification' if suggestions else 'not_found',
-                         message='Confirm a specific product and variety; keyword matches are not an identity match.',
+            if not suggestions:
+                return reply('not_found', message='No FoodKeeper entry matches this ingredient. Check the name or enter the expiry date from the package, if available.', candidates=[])
+            return reply('needs_clarification', message='Select the FoodKeeper product that matches your ingredient.',
                          candidates=[{'id':p['id'],'name':p['name'],'subtitle':p.get('name_subtitle')} for p in suggestions[:12]])
     if not matches:return reply('not_found',message='No matching product ID in the pinned snapshot.')
     if len(matches)>1:
         return reply('needs_clarification',message='Which food variety or preparation state?',
                      candidates=[{'id':p['id'],'name':p['name'],'subtitle':p.get('name_subtitle')} for p in matches])
     product=matches[0]
-    if product_id is not None and query!=norm(product['name']) and query not in {norm(x) for x in (product.get('keywords') or '').split(',')}:
-        return reply('needs_clarification',message='The selected product ID does not match the stated food. Confirm the variety.')
+    keywords = {norm(x) for x in (product.get('keywords') or '').split(',')}
+    if product_id is not None and query not in _product_names(product) and (named_matches or query not in keywords):
+        return reply('needs_clarification', message='The selected product does not match this ingredient. Confirm the product type.',
+                     candidates=[{'id': p['id'], 'name': p['name'], 'subtitle': p.get('name_subtitle')} for p in named_matches])
     identity={'id':product['id'],'name':product['name'],'subtitle':product.get('name_subtitle')}
     source={'official_catalogue':provenance['official_catalogue'],'archive':provenance['retrieved_from'],
             'snapshot_sha256':provenance['sha256'],'official_fetch_status':provenance['official_fetch_status']}
+    if all_conditions:
+        guidance = []
+        for storage in CONDITIONS:
+            for basis in ('purchase', 'opened', 'thawed', 'as_listed'):
+                field = _field(storage, basis)
+                text = product.get(field)
+                tips = product.get(field.replace('output_display_only', 'tips'))
+                if text or tips:
+                    guidance.append({'condition': storage, 'stage': basis, 'guidance_text': text,
+                                     'tips': tips, 'source_field': field})
+        return reply('guidance_only', product=identity, source=source, guidance=guidance)
     if condition not in CONDITIONS:return reply('needs_clarification',product=identity,message='Specify pantry, refrigerator, or freezer.')
     if stage not in STAGES:return reply('needs_clarification',product=identity,message='Specify purchase, opened, thawed, or as_listed date basis.')
-    field=_field(condition,stage);text=product.get(field)
-    if not text:
-        return reply('not_available',product=identity,condition=condition,stage=stage,source=source,
-                     message='No guidance for this exact condition and stage; another condition is not substituted.')
-    output={'product':identity,'condition':condition,'stage':stage,'guidance_text':text,
-            'source_field':field,'source':source,
-            'tips':product.get(field.replace('output_display_only','tips'))}
+    flexible = allow_general_guidance and stage == "purchase"
+    actual_stage = stage
+    field = _field(condition, actual_stage)
+    text = product.get(field)
+    tips = product.get(field.replace("output_display_only", "tips"))
+    if flexible and not text:
+        for fallback in ("opened", "thawed", "as_listed"):
+            fallback_field = _field(condition, fallback)
+            fallback_text = product.get(fallback_field)
+            fallback_tips = product.get(fallback_field.replace("output_display_only", "tips"))
+            if fallback_text or fallback_tips:
+                actual_stage, field, text, tips = fallback, fallback_field, fallback_text, fallback_tips
+                break
+    if not text and (not flexible or not tips):
+        label = ", ".join(filter(None, (identity["name"], identity["subtitle"])))
+        if flexible:
+            message = f"FoodKeeper found {label}, but has no storage guidance for this storage method."
+        elif stage == "purchase":
+            message = f"FoodKeeper found {label}, but it has no {condition} storage guidance based on the purchase date."
+        else:
+            message = f"FoodKeeper found {label}, but it has no guidance for that storage method and date."
+        return reply('not_available', product=identity, condition=condition, stage=stage, source=source,
+                     message=message)
+    output = {'product': identity, 'condition': condition, 'stage': actual_stage, 'guidance_text': text,
+              'source_field': field, 'source': source, 'tips': tips}
+    date_label = {'purchase': 'Purchase date', 'opened': 'Opening date',
+                  'thawed': 'Thawing date', 'as_listed': 'Storage start date'}[stage]
     if reference_date is None or as_of_date is None:
-        return reply('needs_clarification',**output,message='Provide the matching reference date and as_of_date; no date is inferred.')
-    try:start=_iso(reference_date);today=_iso(as_of_date)
-    except ValueError:return reply('needs_clarification',**output,message='Provide valid YYYY-MM-DD dates.')
-    if start>today:return reply('needs_clarification',**output,message='The reference date cannot be after as_of_date.')
+        if flexible:
+            return reply('guidance_only', **output)
+        return reply('needs_clarification', **output, message=f'Enter the {date_label.lower()} and planning date.')
+    try:
+        start = _iso(reference_date)
+        today = _iso(as_of_date)
+    except ValueError:
+        return reply('needs_clarification', **output, message=f'Enter a valid {date_label.lower()} and planning date.')
+    if start > today:
+        return reply('needs_clarification', **output,
+                     message=f'{date_label} must be on or before the planning date.')
+    if flexible and (actual_stage != stage or not text):
+        return reply('guidance_only', **output)
     if stored_as_directed is not True:
         return reply('needs_clarification',**output,message='Confirm that the stated storage conditions were maintained; no dated window is inferred.')
     match=re.fullmatch(r'\s*(\d+)(?:\s*[-–]\s*(\d+))?\s+(Days?|Weeks?|Months?|Years?)\s*',text,re.I)
@@ -116,7 +166,7 @@ def lookup_storage(food,condition=None,stage=None,reference_date=None,as_of_date
                  next_action='Ask for updated condition information; do not assert safety.' if today>last else 'May inform priority; date alone does not prove safety.')
 
 
-def inspect_pantry_storage(request):
+def inspect_pantry_storage(request, *, allow_general_guidance=False):
     """Inspect supplied metadata; leave missing expiry and authoritative inventory untouched."""
     findings=[]
     for item in request.get('pantry',[]):
@@ -125,19 +175,26 @@ def inspect_pantry_storage(request):
         if not isinstance(meta,dict):
             findings.append({'food':item.get('name'),'result':{'status':'needs_clarification','message':'Provide structured storage metadata.'}});continue
         allowed={k:meta.get(k) for k in ['condition','stage','reference_date','product_id','stored_as_directed'] if k in meta}
-        findings.append({'food':item['name'],'result':lookup_storage(item['name'],as_of_date=request.get('as_of_date'),**allowed)})
+        result = lookup_storage(item['name'], as_of_date=request.get('as_of_date'),
+                                allow_general_guidance=allow_general_guidance, **allowed)
+        findings.append({'food': item['name'], 'result': result})
     return {'findings':findings,'notice':NOTICE,'inventory_changed':False}
 
 
 def assess_unknown_storage(request):
     """Optional source guidance for explicit metadata; never set expires_on."""
     subset={**request,'pantry':[x for x in request.get('pantry',[]) if x.get('expires_on') is None and 'storage' in x]}
-    inspection=inspect_pantry_storage(subset)
+    inspection=inspect_pantry_storage(subset, allow_general_guidance=True)
     priority={};notes=[]
-    for item in inspection['findings']:
+    for lot, item in zip(subset['pantry'], inspection['findings']):
         result=item['result'];status=result['status']
+        metadata = lot['storage']
+        optional_purchase = (isinstance(metadata, dict) and metadata.get('stage') == 'purchase'
+                             and metadata.get('condition') in tuple(CONDITIONS))
         if status=='error':
             return {'issue':{'status':'error','candidates':[],'error_code':'FOODKEEPER_UNAVAILABLE'},'priority_dates':{},'notes':notes}
+        if optional_purchase and status in {'not_available', 'not_found', 'guidance_only'}:
+            continue
         if status!='found' or result.get('window_ended'):
             return {'issue':{'status':'error','candidates':[],'error_code':'INPUT_INCOMPLETE',
                              'missing_field':'pantry.storage','message':result.get('message') or result.get('next_action') or 'Confirm storage details before using this guidance.'},

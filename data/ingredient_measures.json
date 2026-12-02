@@ -1,0 +1,66 @@
+{
+  "black peppercorns": {
+    "form": "whole black peppercorns", "grams": 2.9, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/SP2UserFiles/Place/12354500/Data/SR27/reports/sr27fg02.pdf#page=112"
+  },
+  "brown sugar": {
+    "form": "packed brown sugar", "grams": 220, "volume": 1, "unit": "cup",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/oc/np/NutritiveValueofFoods/NutritiveValueofFoods.pdf#page=80"
+  },
+  "dried oregano": {
+    "form": "dried oregano leaves", "grams": 1, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/80400525/Data/SR/SR28/reports/sr28fg02.pdf#page=103"
+  },
+  "garlic powder": {
+    "form": "garlic powder", "grams": 3, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/oc/np/NutritiveValueofFoods/NutritiveValueofFoods.pdf#page=94"
+  },
+  "ground cinnamon": {
+    "form": "ground cinnamon", "grams": 2.6, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/80400525/Data/SR/SR28/reports/sr28fg02.pdf#page=60"
+  },
+  "ground oregano": {
+    "form": "ground oregano", "grams": 2, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/oc/np/NutritiveValueofFoods/NutritiveValueofFoods.pdf#page=94"
+  },
+  "honey": {
+    "form": "strained or extracted honey", "grams": 21, "volume": 1, "unit": "tbsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/oc/np/NutritiveValueofFoods/NutritiveValueofFoods.pdf#page=80"
+  },
+  "oil": {
+    "form": "liquid cooking oil, using soybean oil as a reference", "grams": 13.6, "volume": 1, "unit": "tbsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/80400530/pdf/8586/csfii85_4days_codebook.pdf#page=718"
+  },
+  "onion powder": {
+    "form": "onion powder", "grams": 2, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/oc/np/NutritiveValueofFoods/NutritiveValueofFoods.pdf#page=94"
+  },
+  "paprika": {
+    "form": "ground paprika", "grams": 2, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/oc/np/NutritiveValueofFoods/NutritiveValueofFoods.pdf#page=94"
+  },
+  "pepper": {
+    "form": "ground black pepper", "grams": 2.3, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/SP2UserFiles/Place/12354500/Data/SR27/reports/sr27fg02.pdf#page=112"
+  },
+  "salt": {
+    "form": "plain fine table salt", "grams": 1.5, "volume": 0.25, "unit": "tsp",
+    "source": "https://www.mortonsalt.com/shop/table-salt/morton-table-salt/"
+  },
+  "soy sauce": {
+    "form": "regular soy sauce", "grams": 16, "volume": 1, "unit": "tbsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/oc/np/NutritiveValueofFoods/NutritiveValueofFoods.pdf#page=76"
+  },
+  "sugar": {
+    "form": "granulated white sugar", "grams": 4, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/oc/np/NutritiveValueofFoods/NutritiveValueofFoods.pdf#page=80"
+  },
+  "turmeric": {
+    "form": "ground turmeric", "grams": 3, "volume": 1, "unit": "tsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/80400535/Data/SR/SR28/reports/sr28fg02.pdf#page=139"
+  },
+  "white vinegar": {
+    "form": "distilled white vinegar", "grams": 14.9, "volume": 1, "unit": "tbsp",
+    "source": "https://www.ars.usda.gov/ARSUserFiles/80400535/Data/SR/SR28/reports/sr28fg02.pdf#page=155"
+  }
+}

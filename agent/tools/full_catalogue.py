@@ -8,7 +8,7 @@ import json
 import sqlite3
 import re
 
-from .recipe_search import load_recipes, search_recipes, check_recipe, validate_request
+from .recipe_search import ingredient_conversion, load_recipes, search_recipes, check_recipe, validate_request
 from .recipenlg_store import index_path, source_path, signature
 
 
@@ -30,11 +30,17 @@ def source_batch_checks(request,raw_ingredients):
         try:part=parse_ingredient(text,i)
         except Unresolved:continue
         key=(part['name'],part['unit']);required[key]=required.get(key,0)+part['quantity']
-    return [{'ingredient':name,'required_source_amount':round(amount,6),
-             'available_amount':round(stock.get((name,unit),0),6),'unit':unit,
-             'shortfall':round(max(0,amount-stock.get((name,unit),0)),6),
-             'basis':'Unscaled source batch only; not verified for the requested servings.'}
-            for (name,unit),amount in required.items() if name!='water']
+    checks = []
+    for (name, unit), amount in required.items():
+        if name == 'water':
+            continue
+        available = sum(quantity * (ingredient_conversion(name, stock_unit, unit) or 0)
+                        for (stock_name, stock_unit), quantity in stock.items() if stock_name == name)
+        checks.append({'ingredient': name, 'required_source_amount': round(amount, 6),
+                       'available_amount': round(available, 6), 'unit': unit,
+                       'shortfall': round(max(0, amount - available), 6),
+                       'basis': 'Unscaled source batch only; not verified for the requested servings.'})
+    return checks
 
 
 def conditional_options(request,recipes,limit=6):

@@ -17,7 +17,7 @@ def edit_pantry(pantry, edit):
     if not isinstance(name, str) or not name.strip():
         return ask("Which ingredient should be changed? Provide its name.")
 
-    fields = {"quantity", "unit", "expires_on"}
+    fields = {"quantity", "unit", "expires_on", "use_by_on"}
     allowed = {"op", "name"}
     if op != "delete":
         allowed.update(fields)
@@ -48,7 +48,7 @@ def edit_pantry(pantry, edit):
             rows.pop(index)
         else:
             if not changes:
-                return ask(f"What quantity, unit or expiry should change for {name}?")
+                return ask(f"What quantity, unit, expiry or planned use-by date should change for {name}?")
             if "unit" in changes and changes["unit"] != rows[index]["unit"] and "quantity" not in changes:
                 return ask("What is the remaining quantity in the new unit?")
             rows[index].update(changes)

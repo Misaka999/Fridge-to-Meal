@@ -44,7 +44,7 @@ class AdaptationTests(TestCase):
             with self.subTest(kind=kind):
                 p=payload();r=request()
                 if kind=='overrun':p['adapted_recipes'][0]['ingredients'][2]['quantity']=50
-                if kind=='units':p['adapted_recipes'][0]['ingredients'][2]['unit']='g'
+                if kind=='units':p['adapted_recipes'][0]['ingredients'][1]['unit']='g'
                 if kind=='duplicates':p['adapted_recipes'][0]['ingredients'].append({'name':'eggs','quantity':3,'unit':'count'})
                 if kind=='expired':r['pantry'][1]['expires_on']='2026-11-22'
                 with self.assertRaises(ValueError):validate_proposal(p,r,observed())

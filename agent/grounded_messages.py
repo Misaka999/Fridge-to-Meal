@@ -23,7 +23,7 @@ def _steps(values):
     return kept,excluded
 
 
-def render_answer(request,observation,answer):
+def render_answer(request,observation,answer,*,opening=None):
     status=answer['status']
     if status=='needs_clarification':
         message=observation.get('message') or 'Provide the missing source or inventory details before recipe feasibility can be established.'
@@ -33,7 +33,7 @@ def render_answer(request,observation,answer):
         message='Recipe lookup failed. Feasibility is unknown; a tool failure is not evidence that no recipe exists. Pantry unchanged.'
     else:
         by_id={c['recipe_id']:c for c in observation['candidates']}
-        blocks=[f"Options for {request['servings']} serving(s), preserving shared tool priority. Pantry unchanged."]
+        blocks=[opening or f"Options for {request['servings']} serving(s), preserving shared tool priority. Pantry unchanged."]
         for index,rid in enumerate(answer['recipe_ids'],1):
             recipe=by_id[rid];title=recipe['title']
             if META.search(title) or any(c in title for c in '<>{}'):
@@ -41,7 +41,8 @@ def render_answer(request,observation,answer):
             block=[f'{index}. {title} ({rid})','Required amounts:']
             fractional_egg=False
             for item in recipe['ingredients']:
-                block.append(f"- {item['name']}: {_number(item['quantity'])} {item['unit']}")
+                amount = item.get('display_amount') or f"{_number(item['quantity'])} {item['unit']}"
+                block.append(f"- {item['name']}: {amount}")
                 if item['name']=='egg' and item['unit']=='count' and not float(item['quantity']).is_integer():fractional_egg=True
             if fractional_egg:block.append('Fractional egg counts refer to whole eggs; no yolk or white substitution is assumed.')
             steps,excluded=_steps(recipe.get('steps',[]))

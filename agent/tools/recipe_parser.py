@@ -32,6 +32,8 @@ PLANTS = {
     'baking powder','baking soda','cocoa powder','cinnamon','ground cinnamon',
     'nutmeg','ground nutmeg','paprika','garlic powder','onion powder','cumin',
     'ground cumin','turmeric','dried basil','dried oregano','dried thyme',
+    'ground black pepper','black peppercorns','whole black peppercorns','ground oregano','ground turmeric',
+    'granulated white sugar','table salt','distilled white vinegar',
     'rosemary','dried rosemary','parsley','chopped parsley','fresh parsley',
     'spinach','fresh spinach','baby spinach','chopped spinach',
     'carrot','carrots','sliced carrots','chopped carrots','grated carrot',

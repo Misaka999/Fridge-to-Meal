@@ -10,6 +10,7 @@ def apply_language_edits(pantry, proposals):
         raise ValueError('Use 1-12 explicit ingredient edits.')
     edits=deepcopy(proposals);rows=deepcopy(pantry)
     questions=[]
+    original_indices = list(range(len(pantry or [])))
     for edit in edits:
         if not isinstance(edit,dict) or edit.get('op') not in {'add','update','delete'}:
             raise ValueError('Invalid inventory edit action.')
@@ -18,10 +19,6 @@ def apply_language_edits(pantry, proposals):
         if not isinstance(edit.get('name'),str) or not edit['name'].strip():
             raise ValueError('An ingredient name is required.')
         edit['name']=normalize_name(edit['name'])
-        # Resolve aliases to existing labels for update/delete, without merging batches.
-        if edit['op']!='add':
-            matches=[x['name'] for x in (pantry or []) if normalize_name(x['name'])==edit['name']]
-            if matches:edit['name']=matches[0]
         if edit['op']=='add':
             name=edit['name']
             if edit.get('quantity') is None:
@@ -32,9 +29,32 @@ def apply_language_edits(pantry, proposals):
                 questions.append(f'What unit is the amount of {name} in?')
                 continue
         clean={k:v for k,v in edit.items() if v is not None or k=='expires_on'}
+        if edit["op"] != "add":
+            matches = [i for i, lot in enumerate(rows or []) if normalize_name(lot["name"]) == edit["name"]]
+            if "index" in edit:
+                requested = edit["index"]
+                matches = [i for i in matches if type(requested) is int and original_indices[i] == requested]
+            if len(matches) > 1:
+                labels = []
+                for i in matches:
+                    lot = rows[i]
+                    expiry = f" (expires {lot['expires_on']})" if lot.get("expires_on") else ""
+                    label = f"{lot['quantity']:g} {lot['unit']}{expiry}"
+                    if original_indices[i] is not None:
+                        label += f" in fridge row {original_indices[i] + 1}"
+                    labels.append(label)
+                return pantry, edits, f"Which batch of {edit['name']}? " + "; ".join(labels) + "."
+            if not matches:
+                return pantry, edits, f"I could not identify that batch of {edit['name']}. Which batch did you mean?"
+            index = matches[0]
+            clean.update(name=rows[index]["name"], index=index)
         rows,issue=edit_pantry(rows,clean)
         if issue:
             return pantry,edits,issue['message']+' You can reply in normal language.'
+        if edit["op"] == "delete":
+            original_indices.pop(index)
+        elif edit["op"] == "add":
+            original_indices.append(None)
     if questions:
         return pantry,edits,' '.join(questions)+' You can reply in normal language.'
     return rows,[],None

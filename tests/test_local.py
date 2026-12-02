@@ -53,6 +53,85 @@ class TestLocal(unittest.TestCase):
         req['servings']=1
         self.assertEqual([x['quantity'] for x in search(req)['candidates'][0]['ingredients']],[75,125,7.5])
 
+    def test_condiment_mass_volume_conversion_and_pantry_units(self):
+        from agent.tools.cooking import suggested_usage
+
+        pantry = [{'name': name, 'unit': unit, 'quantity': quantity} for name, unit, quantity in [
+            ('carrots', 'lb', 1), ('vegetable oil', 'ml', 20),
+            ('brown sugar', 'g', 30), ('table salt', 'g', 5),
+        ]]
+        amounts = [('carrot', 'g', 226.796185), ('oil', 'ml', 14.786765),
+                   ('brown sugar', 'ml', 14.786765), ('salt', 'ml', 0.616115)]
+        recipe = {'id': 'glazed', 'title': 'Glazed Carrots', 'servings': 2, 'steps': [],
+                  'ingredients': [{'name': name, 'unit': unit, 'quantity': quantity}
+                                  for name, unit, quantity in amounts]}
+        request = {'pantry': pantry, 'servings': 2, 'as_of_date': '2026-11-16',
+                   'preferences': {'dietary_restrictions': [], 'likes': []}}
+        result = search(request, recipes=[recipe])
+        self.assertEqual(result['status'], 'found')
+        ingredients = result['candidates'][0]['ingredients']
+        self.assertEqual([item['display_amount'] for item in ingredients], [
+            '0.5 lb', '14.8 ml (≈ 3 tsp)', '≈ 13.8 g (≈ 3 tsp)', '≈ 0.75 g (≈ 0.125 tsp)',
+        ])
+        lots = suggested_usage(pantry, ingredients, request['as_of_date'])
+        self.assertAlmostEqual(lots[2]['quantity'], 13.75, places=5)
+        self.assertAlmostEqual(lots[3]['quantity'], .75, places=5)
+        self.assertNotIn('teaspoons_per_unit', lots[0])
+        for lot, teaspoons in zip(lots[1:], (3, 3, .125)):
+            self.assertAlmostEqual(lot['quantity'] * lot['teaspoons_per_unit'], teaspoons, places=6)
+        pantry[2]['quantity'] = 10
+        self.assertFalse(check_recipe(request, 'glazed', [recipe])['feasible'])
+        self.assertIsNone(tools.ingredient_conversion('flour', 'g', 'tsp'))
+
+    def test_ingredient_measures_keep_forms_distinct_and_allow_other_recipes(self):
+        from agent.tools.cooking import suggested_usage
+
+        for name, measure in tools.INGREDIENT_MEASURES.items():
+            with self.subTest(measure=name):
+                self.assertEqual(tools.normalize_name(name), name)
+                self.assertTrue(measure['form'])
+                self.assertTrue(measure['source'].startswith('https://'))
+                self.assertEqual(tools.UNITS[measure['unit']][0], 'ml')
+                self.assertGreater(measure['volume'], 0)
+                self.assertGreater(measure['grams'], 0)
+        self.assertAlmostEqual(tools.ingredient_conversion('pepper', 'tsp', 'g'), 2.3)
+        self.assertAlmostEqual(tools.ingredient_conversion('black peppercorns', 'tsp', 'g'), 2.9)
+        stock = [{'name': 'garlic powder', 'quantity': 4, 'unit': 'g'},
+                 {'name': 'cumin', 'quantity': 8, 'unit': 'g'}]
+        request = {'pantry': stock, 'servings': 1, 'as_of_date': '2026-11-16',
+                   'preferences': {'dietary_restrictions': [], 'likes': []}}
+        recipe = {'id': 'known', 'title': 'Garlic seasoning', 'servings': 1, 'steps': [],
+                  'ingredients': [{'name': 'garlic powder', 'unit': 'ml', 'quantity': tools.UNITS['tsp'][1]}]}
+        unconfirmed = {**recipe, 'id': 'unknown', 'ingredients': [{**recipe['ingredients'][0], 'name': 'cumin'}]}
+        candidates = search(request, recipes=[unconfirmed, recipe])['candidates']
+        self.assertEqual([candidate['recipe_id'] for candidate in candidates], ['known'])
+        self.assertEqual(candidates[0]['ingredients'][0]['display_amount'], '≈ 3 g (≈ 1 tsp)')
+        self.assertAlmostEqual(suggested_usage(stock, candidates[0]['ingredients'], request['as_of_date'])[0]['quantity'], 3, places=5)
+        result = search(request, recipes=[unconfirmed])
+        self.assertEqual(result['error_code'], 'INPUT_INCOMPLETE')
+        self.assertEqual(set(result['conversion_details']), {'cumin'})
+
+    def test_planned_use_by_ranks_without_expiring_ingredients(self):
+        pantry = [
+            {'name': 'carrot', 'quantity': 100, 'unit': 'g', 'use_by_on': '2026-11-15'},
+            {'name': 'tofu', 'quantity': 100, 'unit': 'g', 'expires_on': '2026-11-17',
+             'use_by_on': '2026-11-14'},
+            {'name': 'spinach', 'quantity': 100, 'unit': 'g', 'use_by_on': '2026-11-17'},
+            {'name': 'potato', 'quantity': 100, 'unit': 'g', 'expires_on': '2026-11-15',
+             'use_by_on': '2026-11-20'},
+        ]
+        recipes = [
+            {'id': lot['name'], 'title': lot['name'], 'servings': 1, 'steps': [],
+             'ingredients': [{'name': lot['name'], 'unit': 'g', 'quantity': 50}]}
+            for lot in reversed(pantry)
+        ]
+        request = {'pantry': pantry, 'servings': 1, 'as_of_date': '2026-11-16',
+                   'preferences': {'dietary_restrictions': [], 'likes': ['spinach']}}
+        result = search(request, recipes=recipes)
+        self.assertEqual([recipe['recipe_id'] for recipe in result['candidates']], ['carrot', 'tofu', 'spinach'])
+        pantry[0]['use_by_on'] = '2026-11-31'
+        self.assertEqual(validate_request(request)['missing_field'], 'pantry.use_by_on')
+
     def test_null_fields_clarify_not_no_match(self):
         req=deepcopy(TASKS[1]['request']);req['servings']=None
         self.assertEqual(validate_request(req)['status'],'needs_clarification')

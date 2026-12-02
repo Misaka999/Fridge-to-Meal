@@ -6,7 +6,9 @@
 - `examples/example_request_real.json`: input for a quantity-checked real-source tool example.
 - `tests/fixtures/recipes.json` and `tests/fixtures/example_request.json`: hand-authored fixtures for regression tests, explicitly not RecipeNLG records.
 
-US customary mass and volume definitions are used for like-dimension conversions only. No ingredient-density conversions or missing yields are guessed.
+US customary mass and volume definitions are used for same-dimension conversions. The local `ingredient_measures.json` table supports selected cross-dimension conversions for matching, display and cooking deductions.
+
+To add a measure, use the canonical ingredient name as the key and record the specific form, gram weight, volume, unit and direct source URL. Keep forms such as ground pepper and whole peppercorns as separate entries. These are approximate household measures. Entries can be added without changing conversion code. If a cross-dimension measure is missing, the recipe cannot be quantity-checked on that basis. A recipe with matching units can still be recommended.
 
 ## Obtain the full dataset separately
 

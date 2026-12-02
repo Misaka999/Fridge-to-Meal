@@ -6,15 +6,50 @@
 <link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
 </head>
 <body>
-<header><div class="brand"><span class="brandmark" aria-hidden="true">✳</span> Fridge to Meal</div><span>Kitchen workspace</span></header>
+<header><div class="brand"><span class="brandmark" aria-hidden="true">✳</span> Fridge to Meal</div><div class="account-actions">
+  <button id="open-login" type="button" disabled>Log in</button>
+  <button id="open-register" type="button" disabled>Create account</button>
+  <span id="account-name" hidden></span>
+  <button id="logout" type="button" hidden>Log out</button>
+</div></header>
+<dialog id="account-dialog" aria-labelledby="account-title">
+  <form id="account-form" novalidate>
+    <h2 id="account-title">Log in</h2>
+    <label>Username<input id="account-username" autocomplete="username" required maxlength="32"></label>
+    <label>Password<input id="account-password" type="password" autocomplete="current-password" required maxlength="128"></label>
+    <p id="account-status" role="status"></p>
+    <div class="account-dialog-actions">
+      <button type="button" id="close-account">Cancel</button>
+      <button id="submit-account" type="submit">Log in</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="cook-dialog" aria-labelledby="cook-title">
+  <form id="cook-form" novalidate>
+    <h2 id="cook-title">I cooked this</h2>
+    <p id="cooked-recipe"></p>
+    <p class="cook-help">Save the recipe’s estimated amounts, or adjust what you used.</p>
+    <button type="button" id="adjust-cook" aria-expanded="false" aria-controls="cook-lots" disabled>Adjust amounts</button>
+    <div class="cook-lot-list" id="cook-lots"></div>
+    <p id="cook-status" role="status"></p>
+    <div class="account-dialog-actions">
+      <button type="button" id="cancel-cook">Cancel</button>
+      <button type="submit" id="confirm-cook" disabled>Save estimated usage</button>
+    </div>
+  </form>
+</dialog>
 <main>
 <h1>What’s in your fridge<span>?</span></h1>
 <p id="catalogue-status" role="status" hidden></p>
 <div class="layout">
 <form id="kitchen" novalidate><fieldset id="fields" disabled>
 <section><div class="section-head"><h2>My fridge</h2><button type="button" id="example" class="link">Load example</button></div>
-<div id="rows"></div><div class="fridge-actions"><button class="add" id="add" type="button">＋ Add ingredient</button><button type="button" id="save-fridge">Save fridge</button></div><small id="fridge-status" role="status"></small></section>
-<section><h2>Meal preferences</h2><div class="pair"><label>Servings<input required type="number" min="1" step="1" id="servings" value="2"></label><label>Planning date<input required type="text" id="date" placeholder="mm/dd/yyyy" maxlength="10"></label></div>
+<div id="rows"></div><div class="fridge-actions"><button class="add" id="add" type="button">＋ Add ingredient</button><button type="button" id="save-fridge">Save fridge</button><button type="button" id="load-latest-fridge" hidden>Load latest fridge</button><button type="button" id="import-fridge" hidden>Load browser fridge</button></div><small id="fridge-status" role="status"></small></section>
+<section><h2>Meal preferences</h2><div class="pair"><label>Servings<input required type="number" min="1" step="1" id="servings" value="2"></label><div class="date-field">
+  <label>Planning date<input required type="text" id="date" placeholder="mm/dd/yyyy" maxlength="10"></label>
+  <button type="button" class="date-toggle" aria-label="Choose planning date" title="Choose planning date" aria-expanded="false">▦</button>
+  <div class="date-picker" hidden></div>
+</div></div>
 <p class="label">Dietary restrictions</p><div id="restrictions"></div>
 <label>Favorite ingredients<input id="likes" placeholder="e.g. tofu, spinach"></label>
 </section>
@@ -25,5 +60,27 @@
 <form id="chat" novalidate><label for="message">Ask a follow-up</label><div class="compose"><input id="message" placeholder="Make it for two people…" required disabled><button aria-label="Send follow-up" id="send" disabled>↑</button></div></form>
 </aside></div><p id="status" role="status"></p>
 </main>
-<template id="row"><div class="ingredient"><label>Name<input class="name" placeholder="Enter an ingredient name" required></label><label>Amount<input class="qty" type="number" step="any" min="0" required></label><label>Unit<select class="unit"></select></label><div class="expiry-field"><label>Expires <span class="expired" hidden>Expired</span><input class="expiry" type="text" placeholder="mm/dd/yyyy" maxlength="10"></label><button type="button" class="expiry-calendar" aria-label="Choose expiry date" title="Choose expiry date" aria-expanded="false">▦</button><div class="expiry-picker" hidden></div></div><button class="remove" type="button" aria-label="Remove ingredient">×</button></div></template>
+<template id="row"><div class="ingredient"><label>Name<input class="name" placeholder="Enter an ingredient name" required></label><label>Amount<input class="qty" type="number" step="any" min="0" required></label><label>Unit<select class="unit"></select></label><div class="date-field expiry-field"><label>Expires<input class="expiry" type="text" placeholder="mm/dd/yyyy" maxlength="10"></label><button type="button" class="date-toggle" aria-label="Choose expiry date" title="Choose expiry date" aria-expanded="false">▦</button><div class="date-picker" hidden></div></div>
+<div class="date-field use-by-field">
+  <div class="use-by-heading">
+    <label>Use by</label>
+    <span class="use-by-help">
+      <button type="button" aria-label="About Use by">?</button>
+      <span class="use-by-tooltip" role="tooltip">A personal reminder to use this ingredient. Earlier dates get priority in recipes. The ingredient stays eligible after this date.</span>
+    </span>
+  </div>
+  <input class="use-by" type="text" placeholder="mm/dd/yyyy" maxlength="10">
+  <button type="button" class="date-toggle" aria-label="Choose planned use-by date" title="Choose planned use-by date" aria-expanded="false">▦</button>
+  <div class="date-picker" hidden></div>
+</div>
+<button class="remove" type="button" aria-label="Remove ingredient">×</button>
+<span class="expired" hidden>Expired</span>
+<span class="reminder-overdue" hidden>Reminder overdue</span>
+<details class="storage-details">
+  <summary>Expand to view FoodKeeper storage guidance</summary>
+  <label class="storage-product" hidden>FoodKeeper product<select></select></label>
+  <p class="storage-status" role="status"></p>
+  <div class="storage-guidance"></div>
+</details>
+</div></template>
 </body></html>

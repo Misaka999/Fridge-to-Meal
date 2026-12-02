@@ -39,6 +39,20 @@ class LanguageInventoryTests(TestCase):
         new,pending,q=apply_language_edits(old,edits)
         self.assertEqual(new,old);self.assertTrue(q)
 
+    def test_delete_leads_to_clarification_for_alias_batches_and_honors_original_indices(self):
+        old = [{"name": "egg", "quantity": 4, "unit": "count"},
+               {"name": "eggs", "quantity": 8, "unit": "count"},
+               {"name": "egg", "quantity": 2, "unit": "count"}]
+        new, _, question = apply_language_edits(old, [{"op": "delete", "name": "eggs"}])
+        self.assertEqual(new, old)
+        self.assertIn("Which batch", question)
+        new, _, question = apply_language_edits(old, [
+            {"op": "delete", "name": "eggs", "index": 0},
+            {"op": "update", "name": "eggs", "index": 1, "quantity": 3},
+        ])
+        self.assertIsNone(question)
+        self.assertEqual(new, [{**old[1], "quantity": 3}, old[2]])
+
     def test_pending_edits_survive_until_next_natural_reply(self):
         model=Mock();sessions=MealSessions(model=model)
         with patch('react_agent.run_agent',return_value=result()):sessions.run_turn('a',request())

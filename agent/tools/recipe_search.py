@@ -15,6 +15,54 @@ UNITS = {'g':('g',1), 'gram':('g',1), 'grams':('g',1), 'kg':('g',1000),
          'lb':('g',453.59237), 'oz':('g',28.349523125),
          'cup':('ml',236.5882365), 'cups':('ml',236.5882365),
          'tbsp':('ml',14.78676478125), 'tsp':('ml',4.92892159375)}
+# Source-backed estimates keyed by the same canonical names used in the pantry.
+INGREDIENT_MEASURES = json.loads((ROOT / 'data/ingredient_measures.json').read_text(encoding='utf-8'))
+
+
+def ingredient_conversion(name, from_unit, to_unit):
+    """Return a quantity multiplier, or None if the dimensions cannot be compared."""
+    source, source_size = UNITS[from_unit]
+    target, target_size = UNITS[to_unit]
+    if source == target:
+        return source_size / target_size
+    measure = INGREDIENT_MEASURES.get(name)
+    if measure is None or {source, target} != {'g', 'ml'}:
+        return None
+    density = measure['grams'] / (measure['volume'] * UNITS[measure['unit']][1])
+    return source_size / target_size * (density if source == 'ml' else 1 / density)
+
+
+def seasoning_teaspoons_per_unit(name, unit):
+    if name in INGREDIENT_MEASURES:
+        return ingredient_conversion(name, unit, 'tsp')
+    return None
+
+
+def ingredient_display_amount(request, item):
+    """Prefer an available lot's entered unit and add a kitchen measure for seasonings."""
+    name, quantity, unit = item['name'], item['quantity'], item['unit']
+    available_units = dict.fromkeys(
+        lot['unit'] for lot in request['pantry']
+        if name != 'water' and normalize_name(lot['name']) == name and lot['quantity'] > 0
+        and (not lot.get('expires_on') or lot['expires_on'] >= request['as_of_date'])
+    )
+    preferred_units = sorted(available_units, key=lambda candidate: UNITS[candidate][0] != UNITS[unit][0])
+    for preferred in preferred_units:
+        factor = ingredient_conversion(name, unit, preferred)
+        if factor is not None:
+            mass_volume = UNITS[unit][0] != UNITS[preferred][0]
+            label = f"{'≈ ' if mass_volume else ''}{quantity * factor:.3g} {preferred}"
+            break
+    else:
+        preferred = unit
+        label = f'{quantity:.3g} {unit}'
+    if preferred != 'tsp':
+        factor = seasoning_teaspoons_per_unit(name, unit)
+        if factor is not None:
+            label += f' (≈ {quantity * factor:.3g} tsp)'
+    return label
+
+
 RESTRICTIONS = {
     'vegetarian': {'chicken','beef','pork','fish'},
     'vegan': {'egg','chicken','beef','pork','fish','milk','cheese','butter'},
@@ -97,13 +145,16 @@ def validate_pantry(pantry):
             return clarification(f"What quantity of {item['name']} is available?", 'pantry.quantity')
         if not isinstance(item.get('unit'), str) or item['unit'] not in UNITS:
             return clarification(f"Provide a supported unit for {item['name']}; do not assume cups-to-grams.", 'pantry.unit')
-        if item.get('expires_on') is not None:
+        for field, label in (("expires_on", "expiry date"), ("use_by_on", "planned use-by date")):
+            value = item.get(field)
+            if value is None:
+                continue
             try:
-                expiry = date.fromisoformat(item['expires_on'])
-                if expiry.isoformat() != item['expires_on']:
-                    return clarification('Provide expires_on in YYYY-MM-DD format.', 'pantry.expires_on')
-            except (TypeError,ValueError):
-                return clarification('Provide a valid expires_on date or null.', 'pantry.expires_on')
+                if date.fromisoformat(value).isoformat() == value:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            return clarification(f"Enter a valid {label} in YYYY-MM-DD format.", f"pantry.{field}")
     return None
 
 
@@ -152,7 +203,11 @@ def check_recipe(request, recipe_id, recipes=None):
             continue
         if name in banned:
             conflicts.append(name)
-        available = stock.get((name,unit),0)
+        available = 0
+        for inventory_unit in units_by_name.get(name, ()):
+            factor = ingredient_conversion(name, inventory_unit, unit)
+            if factor is not None:
+                available += stock[(name, inventory_unit)] * factor
         if available<=0:
             if name in units_by_name and unit not in units_by_name[name]:
                 conversion.append(name)
@@ -166,25 +221,46 @@ def check_recipe(request, recipe_id, recipes=None):
             'scaled_ingredients':amounts}
 
 
+UNDATED_PRIORITY = ("9999-12-31", 3)
+
+
+def lot_date_priority(item):
+    """Use the real expiry if available, otherwise sort by the reminder date."""
+    if expiry := item.get('expires_on'):
+        return expiry, 0
+    if reminder := item.get('use_by_on'):
+        return reminder, 1
+    return UNDATED_PRIORITY
+
+
+def pantry_date_priorities(request):
+    priorities = {}
+    for item in request['pantry']:
+        expiry = item.get('expires_on')
+        if item['quantity'] <= 0 or (expiry and expiry < request['as_of_date']):
+            continue
+        priority = lot_date_priority(item)
+        if priority != UNDATED_PRIORITY:
+            name = normalize_name(item['name'])
+            priorities[name] = min(priorities.get(name, UNDATED_PRIORITY), priority)
+    return priorities
+
+
 def prioritize_recipes(request, recipe_ids, recipes=None, quality_priority=None):
     recipes = load_recipes(request) if recipes is None else recipes
-    expiry = {}
-    for item in request['pantry']:
-        value=item.get('expires_on')
-        if value and value>=request['as_of_date'] and item['quantity']>0:
-            name=normalize_name(item['name'])
-            expiry[name]=min(expiry.get(name,value),value)
+    priorities = pantry_date_priorities(request)
     for name,value in (quality_priority or {}).items():
-        if name not in expiry:expiry[name]=value
+        priorities.setdefault(name, (value, 2))
     likes={normalize_name(x) for x in request['preferences']['likes']}
     ranked=[]
     for rid in recipe_ids:
         check=check_recipe(request,rid,recipes)
         if not check.get('feasible'):
             continue
-        names={x['name'] for x in check['scaled_ingredients']} - {'oil','salt','soy sauce'}
-        earliest=min((expiry[n] for n in names if n in expiry),default='9999-12-31')
-        ranked.append((earliest,-len(names & likes),rid))
+        names = {x['name'] for x in check['scaled_ingredients']} - {'water'}
+        earliest = min((priorities.get(name, UNDATED_PRIORITY) for name in names), default=UNDATED_PRIORITY)
+        main_names = names - {'oil', 'salt', 'soy sauce'}
+        ranked.append((earliest, -len(main_names & likes), rid))
     return [rid for _,_,rid in sorted(ranked)]
 
 
@@ -214,6 +290,8 @@ def search_recipes(pantry, servings, preferences, as_of_date, *, recipes=None):
                 candidate={'recipe_id':recipe['id'],'title':recipe['title'],
                     'servings':servings,'ingredients':check['scaled_ingredients'],
                     'steps':deepcopy(recipe['steps'])}
+                for ingredient in candidate['ingredients']:
+                    ingredient['display_amount'] = ingredient_display_amount(request, ingredient)
                 if recipe.get('source_url'):
                     candidate['source_url'] = recipe['source_url']
                 if recipe.get('parser_version'):
@@ -236,8 +314,14 @@ def search_recipes(pantry, servings, preferences, as_of_date, *, recipes=None):
                     'message':'Check packaged ingredient labels for: '+', '.join(sorted(set(dietary_unknown))),
                     'missing_field':'pantry.dietary_labels'}
         if not found and possible_unknown:
+            mismatches = '; '.join(
+                f"{name} (recipe requires {', '.join(detail['recipe_units'])}; "
+                f"inventory records {', '.join(detail['inventory_units'])})"
+                for name, detail in sorted(conversion_details.items())
+            )
             return {'status':'error','candidates':[], 'error_code':'INPUT_INCOMPLETE',
-                    'message':'Units cannot be compared: '+ '; '.join(name+' (recipe requires '+', '.join(detail['recipe_units'])+'; inventory records '+', '.join(detail['inventory_units'])+')' for name,detail in sorted(conversion_details.items()))+'. Provide a measured quantity in a required recipe unit or a reliable food-specific conversion (density or per-item weight).',
+                    'message':f'No matching conversion is recorded for {mismatches}. '
+                              'Enter the available quantity in the recipe unit if you can measure it or use the product label.',
                     'conversion_details':conversion_details,
                     'missing_field':'pantry.unit'}
         if found:
@@ -274,7 +358,7 @@ def make_tool_registry(request, context):
         'parameters':{'type':'object','properties':{
             'pantry':{'type':'array','items':{'type':'object','properties':{
                 'name':{'type':'string'},'quantity':{'type':'number'},'unit':{'type':'string'},
-                'expires_on':{'type':['string','null']}},'required':['name','quantity','unit']}},
+                'expires_on':{'type':['string','null']},'use_by_on':{'type':['string','null']}},'required':['name','quantity','unit']}},
             'servings':{'type':'integer','minimum':1},
             'preferences':{'type':'object','properties':{
                 'dietary_restrictions':{'type':'array','items':{'type':'string'}},
